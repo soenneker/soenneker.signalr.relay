@@ -71,14 +71,33 @@ public sealed class SignalRRelayTests
             var operation = Guid.NewGuid();
             int executions = 0;
             client.On("Increment", () => Interlocked.Increment(ref executions));
-            async Task<System.Net.HttpStatusCode> InvokeOnce(string method)
-            {
-                var jwt = new Microsoft.IdentityModel.JsonWebTokens.JsonWebTokenHandler().CreateToken(new Microsoft.IdentityModel.Tokens.SecurityTokenDescriptor
+            string ManagementToken(string path) => new Microsoft.IdentityModel.JsonWebTokens.JsonWebTokenHandler().CreateToken(new Microsoft.IdentityModel.Tokens.SecurityTokenDescriptor
                 {
-                    Issuer = "azure-signalr", Audience = "http://127.0.0.1" + invokePath, Expires = DateTime.UtcNow.AddMinutes(1),
+                    Issuer = "azure-signalr", Audience = "http://127.0.0.1" + path, Expires = DateTime.UtcNow.AddMinutes(1),
                     SigningCredentials = new Microsoft.IdentityModel.Tokens.SigningCredentials(
                         new Microsoft.IdentityModel.Tokens.SymmetricSecurityKey(System.Text.Encoding.UTF8.GetBytes(key)), "HS256")
                 });
+            async Task CheckStats(string path, int clients, int groups)
+            {
+                using var request = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, endpoint + path);
+                request.Headers.Authorization = new("Bearer", ManagementToken(path));
+                using var response = await http.SendAsync(request, token);
+                response.EnsureSuccessStatusCode();
+                var stats = System.Text.Json.JsonSerializer.Deserialize(await response.Content.ReadAsByteArrayAsync(token), RelayJsonContext.Default.RelayStatistics);
+                await Assert.That(stats.ClientConnections).IsEqualTo((long)clients);
+                await Assert.That(stats.ActiveGroups).IsEqualTo((long)groups);
+                await Assert.That(stats.AvailableServerTunnels >= 2).IsTrue();
+            }
+            await CheckStats("/api/hubs/routinghub/stats", 1, 1);
+            await CheckStats("/api/stats", 1, 1);
+            using var wrongAudience = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Get, endpoint + "/api/stats");
+            wrongAudience.Headers.Authorization = new("Bearer", ManagementToken("/api/hubs/routinghub/stats"));
+            using var denied = await http.SendAsync(wrongAudience, token);
+            await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+
+            async Task<System.Net.HttpStatusCode> InvokeOnce(string method)
+            {
+                var jwt = ManagementToken(invokePath);
                 using var request = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Post, endpoint + invokePath);
                 request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", jwt);
                 request.Headers.Add("Idempotency-Key", operation.ToString());
@@ -113,6 +132,7 @@ public sealed class SignalRRelayTests
             await management.ClientManager.CloseConnectionAsync(id, "Membership revoked", token);
             await closed.Task.WaitAsync(token);
             await Assert.That(await management.ClientManager.ConnectionExistsAsync(id, token)).IsFalse();
+            await CheckStats("/api/hubs/routinghub/stats", 0, 0);
             await second.StopAsync();
         }
         finally

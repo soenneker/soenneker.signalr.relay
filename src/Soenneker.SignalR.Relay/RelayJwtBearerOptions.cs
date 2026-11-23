@@ -60,7 +60,7 @@ internal sealed class RelayJwtBearerOptions : IConfigureNamedOptions<JwtBearerOp
             OnTokenValidated = context =>
             {
                 var request = context.Request;
-                if (request.Path.StartsWithSegments("/api/hubs"))
+                if (request.Path.StartsWithSegments("/api/hubs") || request.Path.StartsWithSegments("/api/stats"))
                 {
                     if (!context.Principal!.HasClaim("aud", $"{_audienceOrigin}{request.Path.ToUriComponent()}")) context.Fail("Invalid management audience.");
                     return Task.CompletedTask;

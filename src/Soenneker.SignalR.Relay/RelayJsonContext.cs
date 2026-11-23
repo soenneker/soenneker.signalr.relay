@@ -11,6 +11,7 @@ namespace Soenneker.SignalR.Relay;
 [JsonSerializable(typeof(ReplayControlFrame))]
 [JsonSerializable(typeof(ManagementAudience))]
 [JsonSerializable(typeof(JsonElement))]
+[JsonSerializable(typeof(RelayStatistics))]
 internal sealed partial class RelayJsonContext : JsonSerializerContext
 {
     /// <summary>Preserves the original property casing used to hash management invocation bodies.</summary>

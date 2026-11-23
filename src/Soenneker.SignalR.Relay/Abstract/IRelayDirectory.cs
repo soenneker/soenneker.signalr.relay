@@ -1,3 +1,5 @@
+using Soenneker.SignalR.Relay.Dtos;
+
 namespace Soenneker.SignalR.Relay.Abstract;
 
 /// <summary>Tracks relay hubs and the session tokens bound to them.</summary>
@@ -28,6 +30,9 @@ internal interface IRelayDirectory
     /// <summary>Expires stale state across all registered hubs.</summary>
     /// <param name="now">The time against which to evaluate expirations.</param>
     void Maintain(DateTimeOffset now);
+
+    /// <summary>Sums current routing counts across the hubs on this relay instance.</summary>
+    RelayStatistics GetStatistics();
 
     /// <summary>Looks up a hub by name.</summary>
     /// <param name="name">The hub name.</param>

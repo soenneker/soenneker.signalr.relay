@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 
 using Soenneker.SignalR.Relay.Abstract;
+using Soenneker.SignalR.Relay.Dtos;
 
 namespace Soenneker.SignalR.Relay;
 
@@ -28,7 +29,22 @@ internal sealed class RelayDirectory : IRelayDirectory
 
     public void Maintain(DateTimeOffset now)
     {
-        foreach (var hub in _hubs.Values) hub.Maintain(now);
+        foreach (var entry in _hubs) entry.Value.Maintain(now);
+    }
+
+    public RelayStatistics GetStatistics()
+    {
+        long clients = 0, servers = 0, users = 0, groups = 0, invocations = 0;
+        foreach (var entry in _hubs)
+        {
+            var hub = entry.Value.GetStatistics();
+            clients += hub.ClientConnections;
+            servers += hub.AvailableServerTunnels;
+            users += hub.ConnectedUsers;
+            groups += hub.ActiveGroups;
+            invocations += hub.PendingServerInvocations;
+        }
+        return new RelayStatistics(clients, servers, users, groups, invocations);
     }
 
     public RelayHub? Find(string name) => _hubs.GetValueOrDefault(name);

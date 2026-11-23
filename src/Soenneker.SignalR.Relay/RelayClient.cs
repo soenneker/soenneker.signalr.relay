@@ -5,13 +5,14 @@ using System.Collections.Concurrent;
 namespace Soenneker.SignalR.Relay;
 
 /// <summary>Holds routing, membership, and invocation state for an attached client.</summary>
-/// <param name="Peer">Client transport.</param>
-/// <param name="Server">Assigned server tunnel.</param>
-/// <param name="Protocol">Negotiated hub protocol.</param>
-/// <param name="UserId">Authenticated user identifier, when present.</param>
-/// <param name="Identity">Session token and refreshable claims.</param>
-internal sealed record RelayClient(RelayPeer Peer, RelayPeer Server, string Protocol, string? UserId, RelayIdentity Identity)
+internal sealed class RelayClient(RelayPeer peer, RelayPeer server, string protocol, string? userId, RelayIdentity identity)
 {
+    public RelayPeer Peer { get; } = peer;
+    public RelayPeer Server { get; } = server;
+    public string Protocol { get; } = protocol;
+    public string? UserId { get; } = userId;
+    public RelayIdentity Identity { get; } = identity;
+
     /// <summary>Pending management completions keyed by invocation identifier.</summary>
     public Dictionary<string, TaskCompletionSource<byte[]>> ManagementResults { get; } = new(StringComparer.Ordinal);
 
@@ -31,5 +32,5 @@ internal sealed record RelayClient(RelayPeer Peer, RelayPeer Server, string Prot
     public void ReleaseInvocation() => _outstandingInvocations.Decrement();
 
     /// <summary>Membership by group name. Zero denotes a connection grant and one denotes an inherited user grant.</summary>
-    public ConcurrentDictionary<string, byte> Groups { get; } = new(StringComparer.Ordinal);
+    public ConcurrentDictionary<string, byte> Groups { get; } = new(concurrencyLevel: 1, capacity: 1, StringComparer.Ordinal);
 }

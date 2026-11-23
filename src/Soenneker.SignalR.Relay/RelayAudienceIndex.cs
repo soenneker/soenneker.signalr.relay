@@ -7,6 +7,8 @@ internal sealed class RelayAudienceIndex
     /// <summary>Connections indexed by group name or user identifier.</summary>
     private readonly Dictionary<string, HashSet<RelayClient>> _members = new(StringComparer.Ordinal);
 
+    public int Count => _members.Count;
+
     /// <summary>Adds a connection to the named audience.</summary>
     /// <param name="name">Audience name.</param>
     /// <param name="client">Attached client whose state is being updated.</param>

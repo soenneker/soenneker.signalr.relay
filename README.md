@@ -25,6 +25,8 @@ A Worker forwards negotiation, client transports, management requests and API tu
 
 ## Operations
 
+`GET /api/stats` returns current counts for this relay instance. `GET /api/hubs/{hub}/stats` returns the same fields for one hub, or 404 for an unknown hub. Both require a management bearer token scoped to the exact request path. The JSON fields are `clientConnections`, `availableServerTunnels`, `connectedUsers`, `activeGroups` (groups with connected members), and `pendingServerInvocations`. Instance totals sum hub snapshots, so the same user or group in two hubs counts twice.
+
 `GET /health` checks the process. `GET /ready/apphub` returns 200 when the named hub has a client-capable API tunnel and 503 during cold start or shutdown. The Leadping deploy script accepts `--replica` to generate a second Worker, custom domain, container and secret binding. Both endpoints incur usage charges.
 
 The `Soenneker.SignalR.Relay` .NET meter reports connected clients and server tunnels, output queue overflows, unsupported messages and retried invocation replies. A collector can subscribe to this meter. Client frames have a 1 MiB limit and each peer has a 4 MiB output budget. Client input shares at most 3 MiB of the API tunnel's queue, leaving capacity for control traffic.

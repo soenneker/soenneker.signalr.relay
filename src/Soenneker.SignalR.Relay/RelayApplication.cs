@@ -99,6 +99,18 @@ public static class RelayApplication
             if (context.HttpContext.Request.Query.ContainsKey("application")) return Results.BadRequest();
             return await next(context);
         });
+        app.MapGet("/api/stats", (HttpContext http, IRelayDirectory directory) =>
+        {
+            http.Response.Headers.CacheControl = "no-store";
+            return Results.Json(directory.GetStatistics(), RelayJsonContext.Default.RelayStatistics);
+        }).RequireAuthorization();
+        management.MapGet("/stats", (HttpContext http, IRelayDirectory directory, string hub) =>
+        {
+            http.Response.Headers.CacheControl = "no-store";
+            return directory.Find(hub) is { } target
+                ? Results.Json(target.GetStatistics(), RelayJsonContext.Default.RelayStatistics)
+                : Results.NotFound();
+        });
         foreach (string route in new[] { "/:send", "/connections/{id}/:send", "/connections/{id}/:invoke", "/groups/{group}/:send", "/users/{user}/:send" })
             management.MapPost(route, ManagementSend.Handle).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(1024 * 1024));
         management.MapMethods("/groups/{group}", ["HEAD"], (HttpContext http, IRelayDirectory directory, string hub, string group) =>

@@ -30,6 +30,18 @@ internal sealed class RelayHub
     /// <summary>Live clients keyed by connection identifier.</summary>
     private readonly ConcurrentDictionary<string, RelayClient> _clients = new(StringComparer.Ordinal);
 
+    // Only accessed under _gate. Broadcasts share this immutable array until membership changes.
+    private RelayClient[]? _broadcastClients;
+
+    private RelayClient[] BroadcastClients()
+    {
+        if (_broadcastClients is not null) return _broadcastClients;
+        var snapshot = new RelayClient[_clients.Count];
+        int index = 0;
+        foreach (var entry in _clients) snapshot[index++] = entry.Value;
+        return _broadcastClients = snapshot;
+    }
+
     /// <summary>Server-originated invocations awaiting completion or recovery.</summary>
     private readonly Dictionary<(string ClientId, string InvocationId), PendingInvocation> _invocations = [];
 
@@ -51,6 +63,15 @@ internal sealed class RelayHub
     /// <summary>Gets the number of server tunnels available for new connections.</summary>
     public int ServerCount { get { lock (_gate) return _servers.Count; } }
 
+    public RelayStatistics GetStatistics()
+    {
+        lock (_gate)
+        {
+            _userGroups.Expire(DateTimeOffset.UtcNow);
+            return new RelayStatistics(_clients.Count, _servers.Count, _users.Count, _groups.Count, _invocations.Count);
+        }
+    }
+
     /// <summary>Makes a server tunnel available for client attachment.</summary>
     /// <param name="server">Application server tunnel.</param>
     public void Register(RelayPeer server)
@@ -68,8 +89,8 @@ internal sealed class RelayHub
             if (_servers.Remove(server)) RelayMetrics.Servers.Add(-1);
             foreach (var (key, pending) in _invocations)
                 if (pending.Caller == server) RemoveInvocation(key, out _);
-            foreach (var client in _clients.Values)
-                if (client.Server == server) Close(client.Peer.Id);
+            foreach (var entry in _clients)
+                if (entry.Value.Server == server) RemoveClient(entry.Key, abort: true);
         }
     }
 
@@ -94,6 +115,7 @@ internal sealed class RelayHub
             var client = new RelayClient(peer, server, protocol, user, identity);
             if (_clients.ContainsKey(peer.Id) || (identity.Token.Length != 0 && !_tokens.TryAdd(identity.Token, client))) return null;
             _clients[peer.Id] = client;
+            _broadcastClients = null;
             if (user is not null)
             {
                 _users.Add(user, client);
@@ -109,7 +131,11 @@ internal sealed class RelayHub
     /// <param name="client">Attached client whose state is being updated.</param>
     public void Detach(RelayClient client)
     {
-        lock (_gate) RemoveClient(client.Peer.Id, abort: false);
+        lock (_gate)
+        {
+            if (_clients.TryGetValue(client.Peer.Id, out var current) && current == client)
+                RemoveClient(client.Peer.Id, abort: false);
+        }
     }
 
     /// <summary>Checks whether a connection identifier belongs to a live client.</summary>
@@ -141,11 +167,13 @@ internal sealed class RelayHub
                 _sentOperations.Add(key, fingerprint!);
                 _sentExpiry.Enqueue((key, DateTimeOffset.UtcNow.AddMinutes(5)));
             }
-            IEnumerable<RelayClient> clients = _clients.Values;
-            if (id is not null) clients = _clients.TryGetValue(id, out var client) ? [client] : [];
-            else if (group is not null) clients = _groups.Members(group);
-            else if (user is not null) clients = _users.Members(user);
-            recipients = clients.Where(c => !excluded.Contains(c.Peer.Id)).ToArray();
+            if (id is not null) recipients = _clients.TryGetValue(id, out var client) && !excluded.Contains(id) ? [client] : [];
+            else if (group is null && user is null && excluded.Count == 0) recipients = BroadcastClients();
+            else
+            {
+                var clients = group is not null ? _groups.Members(group) : user is not null ? _users.Members(user) : BroadcastClients();
+                recipients = excluded.Count == 0 ? clients.ToArray() : clients.Where(c => !excluded.Contains(c.Peer.Id)).ToArray();
+            }
         }
         foreach (var client in recipients)
             client.Peer.Send(client.Protocol == "json" ? json : binary);
@@ -183,6 +211,7 @@ internal sealed class RelayHub
     private bool RemoveClient(string id, bool abort)
     {
         if (!_clients.TryRemove(id, out var client)) return false;
+        _broadcastClients = null;
         foreach (var waiter in client.ManagementResults.Values) waiter.TrySetException(new IOException("Client disconnected."));
         if (abort) client.Peer.Abort();
         if (client.Identity.Token.Length != 0) _tokens.Remove(client.Identity.Token);
@@ -240,8 +269,10 @@ internal sealed class RelayHub
                     RelayMetrics.UnsupportedMessages.Add(1);
                     break;
                 }
+                var recipients = Recipients(multicast);
+                if (recipients.Length == 0) break;
                 var encoded = multicast.Payloads.ToDictionary(p => p.Key, p => p.Value.ToArray());
-                foreach (var client in Recipients(multicast))
+                foreach (var client in recipients)
                     if ((filter is null || filter(client)) && encoded.TryGetValue(client.Protocol, out var payload))
                         client.Peer.Send(payload);
                 break;
@@ -588,9 +619,10 @@ internal sealed class RelayHub
         lock (_gate)
         {
             _userGroups.Expire(DateTimeOffset.UtcNow);
+            if (message is BroadcastDataMessage broadcast && broadcast.ExcludedList.Count == 0) return BroadcastClients();
             IEnumerable<RelayClient> clients = message switch
             {
-                BroadcastDataMessage b => _clients.Values.Where(c => !b.ExcludedList.Contains(c.Peer.Id)),
+                BroadcastDataMessage b => BroadcastClients().Where(c => !b.ExcludedList.Contains(c.Peer.Id)),
                 GroupBroadcastDataMessage g => _groups.Members(g.GroupName).Where(c =>
                     !g.ExcludedList.Contains(c.Peer.Id) && (c.UserId is null || !g.ExcludedUserList.Contains(c.UserId))),
                 MultiGroupBroadcastDataMessage g => g.GroupList.SelectMany(_groups.Members).Distinct(),

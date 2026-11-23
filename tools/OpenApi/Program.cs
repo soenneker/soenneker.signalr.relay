@@ -16,6 +16,8 @@ foreach (var endpoint in endpoints)
     {
         string operation = (method, path.Replace("/api/hubs/{hub}", "")) switch
         {
+            ("GET", "/api/stats") => "GetRelayStatistics",
+            ("GET", "/stats") => "GetHubStatistics",
             ("GET", "/health") => "GetHealth",
             ("GET", "/api/health") => "GetServiceHealth",
             ("HEAD", "/api/health") => "CheckServiceHealth",
@@ -48,6 +50,13 @@ foreach (var endpoint in endpoints)
             Status(400, "Invalid request or unsupported application query parameter.");
         }
         Status(200, "Success.");
+        if (operation is "GetRelayStatistics" or "GetHubStatistics")
+        {
+            string[] fields = ["clientConnections", "availableServerTunnels", "connectedUsers", "activeGroups", "pendingServerInvocations"];
+            var schema = new { type = "object", required = fields, properties = fields.ToDictionary(field => field, _ => new { type = "integer", format = "int64" }) };
+            responses["200"] = new { description = "Current routing counts on this relay instance.", content = new Dictionary<string, object> { ["application/json"] = new { schema } } };
+            if (operation == "GetHubStatistics") Status(404, "Unknown hub.");
+        }
         if (operation == "CheckHubReadiness") Status(503, "Draining or no server tunnel is ready.");
         if (authorized && method is "HEAD" or "PUT" || operation == "CloseConnection")
             responses["404"] = new { description = "Resource missing.", headers = new Dictionary<string, object> { ["x-ms-error-code"] = new { schema = new { type = "string" } } } };
