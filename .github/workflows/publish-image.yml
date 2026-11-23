@@ -34,7 +34,7 @@ jobs:
       - name: Build image
         run: docker build --platform linux/amd64 -t "$IMAGE:sha-${{ github.sha }}" .
       - name: Verify candidate image with the latest published adapter
-        uses: soenneker/soenneker.signalr.relay.aspnetcore/test/WireCompatibility@main
+        uses: soenneker/soenneker.signalr.relay.aspnetcore/test/WireCompatibility@43411d6a536c845ea67fe5fde5552c38610218c1
         with:
           image: soenneker/signalr-relay:sha-${{ github.sha }}
           published-adapter: 'true'
