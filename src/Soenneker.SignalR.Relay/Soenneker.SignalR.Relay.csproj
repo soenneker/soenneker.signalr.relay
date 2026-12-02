@@ -44,12 +44,12 @@
         <None Include="..\..\icon.png" Pack="true" PackagePath="\" />
     </ItemGroup>
     <ItemGroup>
-        <PackageReference Include="Soenneker.Atomics.Longs" Version="11.0.40" />
-        <PackageReference Include="Soenneker.Atomics.ValueBools" Version="11.0.58" />
-        <PackageReference Include="Soenneker.Atomics.ValueInts" Version="11.0.44" />
-        <PackageReference Include="Soenneker.Asyncs.Locks" Version="11.0.129" />
-        <PackageReference Include="Soenneker.Utils.Random" Version="11.0.152" />
-        <PackageReference Include="Soenneker.Utils.Json" Version="11.0.2814" />
+        <PackageReference Include="Soenneker.Atomics.Longs" Version="11.0.41" />
+        <PackageReference Include="Soenneker.Atomics.ValueBools" Version="11.0.59" />
+        <PackageReference Include="Soenneker.Atomics.ValueInts" Version="11.0.45" />
+        <PackageReference Include="Soenneker.Asyncs.Locks" Version="11.0.130" />
+        <PackageReference Include="Soenneker.Utils.Random" Version="11.0.153" />
+        <PackageReference Include="Soenneker.Utils.Json" Version="11.0.2815" />
         <PackageReference Include="MessagePack" Version="4.0.0-rc.1" />
         <PackageReference Include="Microsoft.Azure.SignalR.Protocols" Version="1.34.0" />
         <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.0" />
