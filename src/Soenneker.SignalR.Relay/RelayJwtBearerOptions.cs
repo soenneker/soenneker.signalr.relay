@@ -43,7 +43,8 @@ internal sealed class RelayJwtBearerOptions : IConfigureNamedOptions<JwtBearerOp
             ValidIssuer = "azure-signalr",
             ValidateAudience = true,
             ValidateLifetime = true,
-            ClockSkew = TimeSpan.Zero,
+            // The SDK uses its current UTC time as nbf and immediately opens the tunnel.
+            ClockSkew = TimeSpan.FromSeconds(5),
             IssuerSigningKeys = _signingKeys,
             ValidateIssuerSigningKey = true,
             ValidAlgorithms = [SecurityAlgorithms.HmacSha256, SecurityAlgorithms.HmacSha512],
