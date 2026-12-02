@@ -49,7 +49,7 @@
         <PackageReference Include="Soenneker.Atomics.ValueInts" Version="11.0.44" />
         <PackageReference Include="Soenneker.Asyncs.Locks" Version="11.0.129" />
         <PackageReference Include="Soenneker.Utils.Random" Version="11.0.152" />
-        <PackageReference Include="Soenneker.Utils.Json" Version="11.0.2813" />
+        <PackageReference Include="Soenneker.Utils.Json" Version="11.0.2814" />
         <PackageReference Include="MessagePack" Version="4.0.0-rc.1" />
         <PackageReference Include="Microsoft.Azure.SignalR.Protocols" Version="1.34.0" />
         <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.0" />
