@@ -1,5 +1,8 @@
 # Soenneker.SignalR.Relay
 
+[![Docker Hub](https://img.shields.io/docker/pulls/soenneker/signalr-relay?style=for-the-badge&logo=docker&label=Docker%20Hub)](https://hub.docker.com/r/soenneker/signalr-relay)
+[![Docker publish workflow](https://img.shields.io/github/actions/workflow/status/soenneker/soenneker.signalr.relay/publish-image.yml?branch=main&style=for-the-badge&label=Docker%20publish)](https://github.com/soenneker/soenneker.signalr.relay/actions/workflows/publish-image.yml)
+
 A .NET 11 relay for ASP.NET Core SignalR. The application hosts the hub and authorizes connections. The relay holds client transports and multiplexes them over outbound application-server WebSockets using Microsoft's service protocol.
 
 ## Container

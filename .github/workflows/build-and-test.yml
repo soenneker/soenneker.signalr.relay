@@ -25,14 +25,14 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@main
         with:
           persist-credentials: false
 
       - name: Setup .NET
-        uses: actions/setup-dotnet@v6
+        uses: actions/setup-dotnet@main
         with:
-          dotnet-version: 11.0.100
+          dotnet-version: '11.0.x'
 
       - name: Restore tests
         run: dotnet restore test/Soenneker.SignalR.Relay.Tests/Soenneker.SignalR.Relay.Tests.csproj --verbosity minimal
@@ -44,10 +44,10 @@ jobs:
         run: dotnet test --project test/Soenneker.SignalR.Relay.Tests/Soenneker.SignalR.Relay.Tests.csproj --configuration Release --no-build --no-restore --verbosity minimal
 
       - name: Build container
-        run: docker build --platform linux/amd64 -t "soenneker/signalr-relay:sha-${{ github.sha }}" .
+        run: docker build --pull --platform linux/amd64 -t "soenneker/signalr-relay:sha-${{ github.sha }}" .
 
       - name: Verify candidate image with the latest published adapter
-        uses: soenneker/soenneker.signalr.relay.aspnetcore/test/WireCompatibility@43411d6a536c845ea67fe5fde5552c38610218c1
+        uses: soenneker/soenneker.signalr.relay.aspnetcore/test/WireCompatibility@main
         with:
           image: soenneker/signalr-relay:sha-${{ github.sha }}
           published-adapter: 'true'
