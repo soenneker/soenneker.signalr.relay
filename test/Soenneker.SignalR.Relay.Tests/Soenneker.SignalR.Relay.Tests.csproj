@@ -11,7 +11,7 @@
         <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="11.0.0" />
         <PackageReference Include="MessagePack.SignalR" Version="4.0.0-rc.1" />
         <PackageReference Include="Microsoft.Azure.SignalR.Management" Version="1.34.0" />
-        <PackageReference Include="TUnit" Version="1.90.2" />
+        <PackageReference Include="TUnit" Version="1.90.3" />
     </ItemGroup>
     <ItemGroup>
         <ProjectReference Include="..\..\src\Soenneker.SignalR.Relay\Soenneker.SignalR.Relay.csproj" />
