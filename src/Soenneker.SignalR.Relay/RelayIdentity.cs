@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Security.Claims;
 using MessagePack;
 using Microsoft.Azure.SignalR.Protocol;
+using Microsoft.IdentityModel.JsonWebTokens;
 
 namespace Soenneker.SignalR.Relay;
 
@@ -45,7 +46,11 @@ internal sealed class RelayIdentity(string token, Claim[] claims, CancellationTo
     {
         lock (_gate)
         {
-            var updated = request.Claims ?? [];
+            var updated = (request.Claims ?? []).Select(claim =>
+                // Negotiate passes through JWT bearer inbound mapping. Refresh arrives directly over MessagePack.
+                JsonWebTokenHandler.DefaultInboundClaimTypeMap.TryGetValue(claim.Type, out var mappedType)
+                    ? new Claim(mappedType, claim.Value, claim.ValueType, claim.Issuer, claim.OriginalIssuer)
+                    : claim).ToArray();
             if (lifetime.IsCancellationRequested || request.ExpireTime <= DateTimeOffset.UtcNow ||
                 !Authorization(_claims).SequenceEqual(Authorization(updated)))
             {

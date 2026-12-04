@@ -25,7 +25,9 @@ namespace Soenneker.SignalR.Relay.Tests;
 public sealed class RefreshTests
 {
     [Test]
-    public async Task RefreshPreservesIdentityAndRejectsPermissionChange()
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task RefreshPreservesIdentityAndRejectsPermissionChange(bool mapAppClaims)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var token = deadline.Token;
@@ -40,7 +42,10 @@ public sealed class RefreshTests
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(o =>
-            o.TokenValidationParameters = new TokenValidationParameters { ValidIssuer = "test", ValidAudience = "api", IssuerSigningKey = appKey });
+        {
+            o.MapInboundClaims = mapAppClaims;
+            o.TokenValidationParameters = new TokenValidationParameters { ValidIssuer = "test", ValidAudience = "api", IssuerSigningKey = appKey };
+        });
         builder.Services.AddAuthorization();
         builder.Services.AddSignalR().AddAzureSignalR(o => { o.ConnectionString = $"Endpoint={endpoint};AccessKey={relayKey};"; o.InitialHubServerConnectionCount = 1; });
         await using var api = builder.Build();
@@ -77,8 +82,19 @@ public sealed class RefreshTests
             await socket.SendAsync("{\"protocol\":\"json\",\"version\":1}\u001e"u8.ToArray(), WebSocketMessageType.Text, true, token);
             await socket.ReceiveAsync(new byte[4096], token);
             app.DefaultRequestHeaders.Add("X-SignalR-Connection-Token", connectionToken);
-            using var refresh = await app.PostAsync("/app/refresh", null, token);
-            refresh.EnsureSuccessStatusCode();
+            // Renew the application token twice on the same connection.
+            for (int i = 0; i < 2; i++)
+            {
+                app.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token("reader", appKey));
+                using var refresh = await app.PostAsync("/app/refresh", null, token);
+                refresh.EnsureSuccessStatusCode();
+            }
+
+            await socket.SendAsync("{\"type\":1,\"invocationId\":\"joined\",\"target\":\"Join\",\"arguments\":[\"test\"]}\u001e"u8.ToArray(),
+                WebSocketMessageType.Text, true, token);
+            var response = new byte[4096];
+            var received = await socket.ReceiveAsync(response, token);
+            await Assert.That(System.Text.Encoding.UTF8.GetString(response, 0, received.Count)).Contains("\"invocationId\":\"joined\"");
             app.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token("admin", appKey));
             using var denied = await app.PostAsync("/app/refresh", null, token);
             await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
@@ -90,6 +106,8 @@ public sealed class RefreshTests
     {
         Issuer = "test", Audience = "api", Expires = DateTime.UtcNow.AddMinutes(5),
         SigningCredentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256),
-        Subject = new ClaimsIdentity([new Claim("sub", "employee"), new Claim("permission", permission)])
+        Subject = new ClaimsIdentity([new Claim("sub", "employee"), new Claim("oid", "employee"),
+            new Claim("email", "employee@example.test"), new Claim(ClaimTypes.Email, "employee@example.test"),
+            new Claim("jti", Guid.NewGuid().ToString()), new Claim("permission", permission)])
     });
 }
