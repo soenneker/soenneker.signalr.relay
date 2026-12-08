@@ -52,7 +52,7 @@
         <PackageReference Include="Soenneker.Utils.Json" Version="11.0.2825" />
         <PackageReference Include="MessagePack" Version="4.0.0" />
         <PackageReference Include="Microsoft.Azure.SignalR.Protocols" Version="1.34.0" />
-        <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.0" />
+        <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="11.0.1" />
     </ItemGroup>
     <ItemGroup>
         <InternalsVisibleTo Include="Soenneker.SignalR.Relay.Tests" />
