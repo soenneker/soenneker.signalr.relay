@@ -11,12 +11,17 @@ namespace Soenneker.SignalR.Relay;
 /// <summary>Translates HTTP management requests into client hub messages.</summary>
 internal static class ManagementSend
 {
+    internal static Task<IResult> Send(HttpContext http, IRelayDirectory directory, string hub) => Handle(http, directory, hub, false);
+
+    internal static Task<IResult> Invoke(HttpContext http, IRelayDirectory directory, string hub) => Handle(http, directory, hub, true);
+
     /// <summary>Validates a management request and dispatches it to the requested hub audience.</summary>
     /// <param name="http">HTTP context for the current request.</param>
     /// <param name="directory">Hub and session directory for this relay.</param>
     /// <param name="hub">Requested hub name.</param>
+    /// <param name="invoke">Whether the selected endpoint expects a completion.</param>
     /// <returns>The HTTP result for the send or client invocation.</returns>
-    internal static async Task<IResult> Handle(HttpContext http, IRelayDirectory directory, string hub)
+    private static async Task<IResult> Handle(HttpContext http, IRelayDirectory directory, string hub, bool invoke)
     {
         if (!http.Request.HasJsonContentType()) return Results.StatusCode(StatusCodes.Status415UnsupportedMediaType);
         if (http.Request.Query.Keys.Any(k => k is not ("excluded" or "api-version"))) return Results.BadRequest();
@@ -34,8 +39,8 @@ internal static class ManagementSend
             if (keys.Count != 1 || !Guid.TryParseExact(keys[0], "D", out var value) || value == Guid.Empty) return Results.BadRequest();
             operation = value;
         }
-        var target = operation.HasValue ? directory.Get(hub) : directory.Find(hub);
-        bool invoke = http.Request.Path.Value!.EndsWith("/:invoke", StringComparison.OrdinalIgnoreCase);
+        using var lease = operation.HasValue && !invoke ? directory.Acquire(hub) : null;
+        var target = lease?.Hub ?? directory.Find(hub);
         if (target is null) return invoke ? Results.NotFound() : Results.Accepted();
         string? invocationId = invoke ? $"cf:{Guid.NewGuid()}" : null;
         var args = message.Arguments ?? [];
@@ -75,7 +80,7 @@ internal static class ManagementSend
         if (operation.HasValue)
         {
             using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
-            hash.AppendData(JsonUtil.SerializeToUtf8Bytes(new ManagementAudience(http.Request.Path.Value, exclusions.Order(StringComparer.Ordinal).ToArray()), RelayJsonContext.Default.ManagementAudience));
+            hash.AppendData(JsonUtil.SerializeToUtf8Bytes(new ManagementAudience(http.Request.Path.Value!.TrimEnd('/'), exclusions.Order(StringComparer.Ordinal).ToArray()), RelayJsonContext.Default.ManagementAudience));
             hash.AppendData(invoke ? JsonUtil.SerializeToUtf8Bytes(message, RelayJsonContext.Fingerprint.ManagementInvocation) : json);
             fingerprint = Convert.ToHexString(hash.GetHashAndReset());
         }

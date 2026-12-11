@@ -39,8 +39,8 @@ internal interface IRelayDirectory
     /// <returns>The registered hub, or <see langword="null"/> if none exists.</returns>
     RelayHub? Find(string name);
 
-    /// <summary>Gets or creates a hub by name.</summary>
+    /// <summary>Pins a hub while a tunnel or keyed send can introduce new routing state.</summary>
     /// <param name="name">The hub name.</param>
-    /// <returns>The registered hub for that name.</returns>
-    RelayHub Get(string name);
+    /// <returns>A lease to release after use.</returns>
+    RelayHubLease Acquire(string name);
 }

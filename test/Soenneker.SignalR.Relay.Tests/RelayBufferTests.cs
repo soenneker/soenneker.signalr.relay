@@ -154,6 +154,53 @@ public sealed class RelayBufferTests
         await transport.DisposeAsync();
     }
 
+    [Test]
+    public async Task MaintenancePreservesLeasesAndRetryWindowsThenRetiresTheHub()
+    {
+        var directory = new RelayDirectory();
+        var now = DateTimeOffset.UtcNow;
+        using (var lease = directory.Acquire("hub"))
+        {
+            directory.Maintain(now);
+            await Assert.That(directory.Find("hub") == lease.Hub).IsTrue();
+            lease.Hub.SendManaged(null, null, null, [], [], default, Guid.NewGuid(), "message");
+        }
+        directory.Maintain(now.AddMinutes(1));
+        await Assert.That(directory.Find("hub")).IsNotNull();
+        directory.Maintain(now.AddMinutes(6));
+        await Assert.That(directory.Find("hub")).IsNull();
+    }
+
+    [Test]
+    public async Task RetryBudgetIsReleasedOnExpiryAndDisconnect()
+    {
+        var budget = new RelayResultBudget(1);
+        var hub = new RelayHub(budget);
+        await using var server = new DefaultConnectionContext("server");
+        await using var transport = new DefaultConnectionContext("client");
+        using var lifetime = new System.Threading.CancellationTokenSource();
+        var output = new RelayOutputBudget(64 << 20);
+        var peer = new RelayPeer(server, output, "api");
+        hub.Register(peer);
+        var client = hub.Attach(new RelayPeer(transport, output), "json", null,
+            new OpenConnectionMessage("client", []), new RelayIdentity("", [], lifetime))!;
+        async Task Invoke()
+        {
+            var http = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+            var pending = hub.InvokeManaged(http, "client", "cf:1", [], default, Guid.NewGuid(), "request");
+            hub.CompleteManaged(client, "cf:1", new System.Buffers.ReadOnlySequence<byte>(new byte[] { 1 }), default);
+            await pending;
+            await Assert.That(budget.TryReserve()).IsFalse();
+        }
+        await Invoke();
+        hub.Maintain(DateTimeOffset.UtcNow.AddMinutes(6));
+        await Assert.That(client.RetryableResults.Count).IsEqualTo(0);
+        await Invoke();
+        hub.Detach(client);
+        await Assert.That(budget.TryReserve()).IsTrue();
+        hub.Remove(peer);
+    }
+
     private static async Task WaitForAbort(DefaultConnectionContext transport)
     {
         var closed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

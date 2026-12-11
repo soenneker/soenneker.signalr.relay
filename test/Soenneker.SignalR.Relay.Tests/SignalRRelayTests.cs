@@ -45,14 +45,14 @@ public sealed class SignalRRelayTests
         client.On<string>("Changed", value => received.TrySetResult(value));
         try
         {
-            while (relay.Services.GetRequiredService<IRelayDirectory>().Get("routinghub").ServerCount == 0) await Task.Delay(20, token);
+            while ((relay.Services.GetRequiredService<IRelayDirectory>().Find("routinghub")?.ServerCount ?? 0) == 0) await Task.Delay(20, token);
             using var http = new System.Net.Http.HttpClient();
             using var unauthorized = await http.PostAsync(endpoint + "/client/negotiate?hub=routinghub", null, token);
             await Assert.That(unauthorized.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
             await client.StartAsync(token);
             await client.InvokeAsync("Subscribe", token);
             await using var second = await StartApi(connectionString, token);
-            while (relay.Services.GetRequiredService<IRelayDirectory>().Get("routinghub").ServerCount < 2) await Task.Delay(20, token);
+            while ((relay.Services.GetRequiredService<IRelayDirectory>().Find("routinghub")?.ServerCount ?? 0) < 2) await Task.Delay(20, token);
             await second.Services.GetRequiredService<IHubContext<RoutingHub>>().Clients.Group("subscribers").SendAsync("Changed", "updated", token);
             await Assert.That(await received.Task.WaitAsync(token)).IsEqualTo("updated");
 
@@ -66,7 +66,7 @@ public sealed class SignalRRelayTests
             await management.Clients.Group("managed").SendAsync("GroupUpdate", 42, token);
             await Assert.That(await pushed.Task.WaitAsync(token)).IsEqualTo(42);
             await management.Groups.RemoveFromGroupAsync(id, "managed", token);
-            await Assert.That(relay.Services.GetRequiredService<IRelayDirectory>().Get("routinghub").ContainsGroup("managed")).IsFalse();
+            await Assert.That(relay.Services.GetRequiredService<IRelayDirectory>().Find("routinghub")!.ContainsGroup("managed")).IsFalse();
             var invokePath = "/api/hubs/routinghub/connections/" + id + "/:invoke";
             var operation = Guid.NewGuid();
             int executions = 0;
@@ -95,17 +95,17 @@ public sealed class SignalRRelayTests
             using var denied = await http.SendAsync(wrongAudience, token);
             await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
 
-            async Task<System.Net.HttpStatusCode> InvokeOnce(string method)
+            async Task<System.Net.HttpStatusCode> InvokeOnce(string method, string suffix = "")
             {
-                var jwt = ManagementToken(invokePath);
-                using var request = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Post, endpoint + invokePath);
+                var jwt = ManagementToken(invokePath + suffix);
+                using var request = new System.Net.Http.HttpRequestMessage(System.Net.Http.HttpMethod.Post, endpoint + invokePath + suffix);
                 request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", jwt);
                 request.Headers.Add("Idempotency-Key", operation.ToString());
                 request.Content = System.Net.Http.Json.JsonContent.Create(new { target = method, arguments = Array.Empty<object>() });
                 using var response = await http.SendAsync(request, token);
                 return response.StatusCode;
             }
-            var replies = await Task.WhenAll(InvokeOnce("Increment"), InvokeOnce("Increment"));
+            var replies = await Task.WhenAll(InvokeOnce("Increment"), InvokeOnce("Increment", "/"));
             await Assert.That(replies.All(status => status == HttpStatusCode.OK) && executions == 1).IsTrue();
             await Assert.That(await InvokeOnce("AnotherMethod")).IsEqualTo(HttpStatusCode.Conflict);
             using var persistentManager = new Microsoft.Azure.SignalR.Management.ServiceManagerBuilder().WithOptions(o =>
@@ -184,7 +184,7 @@ public sealed class SignalRRelayTests
         client.On<int>("Update", value => { messages.Writer.TryWrite(value); });
         try
         {
-            while (relay.Services.GetRequiredService<IRelayDirectory>().Get("routinghub").ServerCount == 0) await Task.Delay(20, token);
+            while ((relay.Services.GetRequiredService<IRelayDirectory>().Find("routinghub")?.ServerCount ?? 0) == 0) await Task.Delay(20, token);
             await client.StartAsync(token);
             await client.InvokeAsync("Subscribe", token);
             var id = client.ConnectionId;

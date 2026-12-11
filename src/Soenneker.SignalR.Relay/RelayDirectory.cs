@@ -8,6 +8,8 @@ namespace Soenneker.SignalR.Relay;
 /// <summary>Indexes hubs and session bindings by their case-sensitive names and tokens.</summary>
 internal sealed class RelayDirectory : IRelayDirectory
 {
+    private readonly RelayResultBudget _results = new();
+
     /// <summary>Hubs created on first access, keyed by name.</summary>
     private readonly ConcurrentDictionary<string, RelayHub> _hubs = new(StringComparer.Ordinal);
 
@@ -29,7 +31,11 @@ internal sealed class RelayDirectory : IRelayDirectory
 
     public void Maintain(DateTimeOffset now)
     {
-        foreach (var entry in _hubs) entry.Value.Maintain(now);
+        foreach (var entry in _hubs)
+        {
+            entry.Value.Maintain(now);
+            if (entry.Value.TryRetire()) _hubs.TryRemove(entry);
+        }
     }
 
     public RelayStatistics GetStatistics()
@@ -48,5 +54,14 @@ internal sealed class RelayDirectory : IRelayDirectory
     }
 
     public RelayHub? Find(string name) => _hubs.GetValueOrDefault(name);
-    public RelayHub Get(string name) => _hubs.GetOrAdd(name, static _ => new RelayHub());
+
+    public RelayHubLease Acquire(string name)
+    {
+        while (true)
+        {
+            var hub = _hubs.GetOrAdd(name, static (_, budget) => new RelayHub(budget), _results);
+            if (hub.TryAcquire() is { } lease) return lease;
+            _hubs.TryRemove(new KeyValuePair<string, RelayHub>(name, hub));
+        }
+    }
 }

@@ -18,8 +18,42 @@ internal sealed class RelayHub
     /// <summary>User-level grants applied to current and future connections.</summary>
     private readonly RelayUserGroups _userGroups;
 
-    /// <summary>Creates an empty hub with shared user and group indexes.</summary>
-    public RelayHub() => _userGroups = new RelayUserGroups(_users, _groups);
+    private readonly RelayResultBudget _results;
+    private readonly LinkedList<(RelayClient Client, Guid Key)> _resultExpiry = new();
+    private int _leases;
+    private bool _retired;
+
+    public RelayHub(RelayResultBudget? results = null)
+    {
+        _results = results ?? new RelayResultBudget();
+        _userGroups = new RelayUserGroups(_users, _groups);
+    }
+
+    public RelayHubLease? TryAcquire()
+    {
+        lock (_gate)
+        {
+            if (_retired) return null;
+            _leases++;
+            return new RelayHubLease(this);
+        }
+    }
+
+    public void Release()
+    {
+        lock (_gate) _leases--;
+    }
+
+    public bool TryRetire()
+    {
+        lock (_gate)
+        {
+            if (_leases != 0 || _servers.Count != 0 || !_clients.IsEmpty || _invocations.Count != 0 ||
+                _sentOperations.Count != 0 || _userGroups.HasGrants) return false;
+            _retired = true;
+            return true;
+        }
+    }
 
     /// <summary>Attached clients indexed by nonempty session token.</summary>
     private readonly Dictionary<string, RelayClient> _tokens = new(StringComparer.Ordinal);
@@ -185,7 +219,11 @@ internal sealed class RelayHub
     /// <returns>True if the group has a connected member.</returns>
     public bool ContainsGroup(string name)
     {
-        lock (_gate) return _groups.Contains(name);
+        lock (_gate)
+        {
+            _userGroups.Expire(DateTimeOffset.UtcNow);
+            return _groups.Contains(name);
+        }
     }
 
     /// <summary>Checks whether the user has any attached connections.</summary>
@@ -213,6 +251,12 @@ internal sealed class RelayHub
         if (!_clients.TryRemove(id, out var client)) return false;
         _broadcastClients = null;
         foreach (var waiter in client.ManagementResults.Values) waiter.TrySetException(new IOException("Client disconnected."));
+        foreach (var cached in client.RetryableResults.Values)
+        {
+            _resultExpiry.Remove(cached.Node);
+            _results.Release();
+        }
+        client.RetryableResults.Clear();
         if (abort) client.Peer.Abort();
         if (client.Identity.Token.Length != 0) _tokens.Remove(client.Identity.Token);
         if (client.UserId is not null) _users.Remove(client.UserId, client);
@@ -324,6 +368,7 @@ internal sealed class RelayHub
             case CloseMultiConnectionsWithAckMessage close:
                 lock (_gate)
                 {
+                    _userGroups.Expire(DateTimeOffset.UtcNow);
                     IEnumerable<RelayClient> targets = close switch
                     {
                         CloseUserConnectionsWithAckMessage u => _users.Members(u.UserId),
@@ -356,7 +401,7 @@ internal sealed class RelayHub
                 }
                 break;
             case CheckGroupExistenceWithAckMessage group:
-                lock (_gate) server.Send(new AckMessage(group.AckId, _groups.Contains(group.GroupName) ? 1 : 2));
+                server.Send(new AckMessage(group.AckId, ContainsGroup(group.GroupName) ? 1 : 2));
                 break;
             case CheckUserExistenceWithAckMessage user:
                 lock (_gate) server.Send(new AckMessage(user.AckId, _users.Contains(user.UserId) ? 1 : 2));
@@ -409,22 +454,24 @@ internal sealed class RelayHub
         {
             if (!_clients.TryGetValue(connectionId, out var client)) return Results.NotFound();
             var now = DateTimeOffset.UtcNow;
-            if (operation is { } key && client.RetryableResults.TryGetValue(key, out var prior) && prior.Expires > now)
+            ExpireResults(now);
+            if (operation is { } key && client.RetryableResults.TryGetValue(key, out var prior))
             {
                 if (prior.Fingerprint != fingerprint) return Results.Conflict();
                 result = prior.Reply;
             }
             else
             {
-                foreach (var (id, entry) in client.RetryableResults)
-                    if (entry.Expires <= now) client.RetryableResults.Remove(id);
-                if (client.ManagementResults.Count >= 64 || (operation.HasValue && client.RetryableResults.Count >= 64)) return Results.StatusCode(429);
+                if (client.ManagementResults.Count >= 64 ||
+                    (operation.HasValue && (client.RetryableResults.Count >= 64 || !_results.TryReserve())))
+                    return Results.StatusCode(429);
                 var waiter = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
                 client.ManagementResults.Add(invocationId, waiter);
                 client.TrackInvocation();
                 result = WaitForCompletion(client, invocationId, waiter.Task, operation.HasValue);
                 if (operation.HasValue)
-                    client.RetryableResults.Add(operation.Value, new CachedClientResult(fingerprint!, now.AddMinutes(5), result));
+                    client.RetryableResults.Add(operation.Value, new CachedClientResult(fingerprint!, now.AddMinutes(5), result,
+                        _resultExpiry.AddLast((client, operation.Value))));
                 client.Peer.Send(client.Protocol == "json" ? json : binary);
             }
         }
@@ -450,7 +497,7 @@ internal sealed class RelayHub
         try
         {
             var bytes = await completion.WaitAsync(TimeSpan.FromSeconds(30));
-            if (retryable && bytes.Length > 16 * 1024) throw new InvalidDataException("Retryable result exceeds the retention limit.");
+            if (retryable && bytes.Length > RelayResultBudget.MaxResultBytes) throw new InvalidDataException("Retryable result exceeds the retention limit.");
             return bytes;
         }
         finally
@@ -501,12 +548,25 @@ internal sealed class RelayHub
         }
     }
 
+    private void ExpireResults(DateTimeOffset now)
+    {
+        while (_resultExpiry.First is { } node)
+        {
+            var (client, key) = node.Value;
+            if (client.RetryableResults[key].Expires > now) break;
+            _resultExpiry.RemoveFirst();
+            client.RetryableResults.Remove(key);
+            _results.Release();
+        }
+    }
+
     /// <summary>Expires grants and operation keys, retires stale calls, and retries retained completions.</summary>
     /// <param name="now">Time used to evaluate expirations and retries.</param>
     public void Maintain(DateTimeOffset now)
     {
         lock (_gate)
         {
+            ExpireResults(now);
             _userGroups.Expire(now);
             while (_sentExpiry.TryPeek(out var op) && op.Expires <= now) _sentOperations.Remove(_sentExpiry.Dequeue().Id);
             foreach (var (key, pending) in _invocations)

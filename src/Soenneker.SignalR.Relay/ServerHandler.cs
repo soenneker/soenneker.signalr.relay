@@ -27,7 +27,8 @@ internal sealed class ServerHandler(IRelayDirectory directory, IRelayOutputBudge
         if (drain.IsDraining) return;
         connection.Features.Get<ITransferFormatFeature>()!.ActiveFormat = TransferFormat.Binary;
         var http = connection.GetHttpContext()!;
-        var hub = directory.Get(http.Request.Query["hub"].ToString());
+        using var lease = directory.Acquire(http.Request.Query["hub"].ToString());
+        var hub = lease.Hub;
         var peer = new RelayPeer(connection, budget, http.Request.Headers["X-ASRS-Server-Id"].ToString());
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(connection.ConnectionClosed, lifetime.ApplicationStopping);
         stop.CancelAfter(TimeSpan.FromSeconds(15));

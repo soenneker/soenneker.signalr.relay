@@ -53,7 +53,7 @@ public sealed class RefreshTests
         await api.StartAsync(token);
         try
         {
-            while (relay.Services.GetRequiredService<IRelayDirectory>().Get("routinghub").ServerCount == 0) await Task.Delay(20, token);
+            while ((relay.Services.GetRequiredService<IRelayDirectory>().Find("routinghub")?.ServerCount ?? 0) == 0) await Task.Delay(20, token);
             using var app = new HttpClient { BaseAddress = new Uri(api.Urls.Single()) };
             app.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Token("reader", appKey));
             using var redirect = await app.PostAsync("/app/negotiate?negotiateVersion=1", null, token);

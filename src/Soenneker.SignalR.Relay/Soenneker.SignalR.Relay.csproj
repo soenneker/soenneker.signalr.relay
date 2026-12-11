@@ -44,6 +44,7 @@
         <None Include="..\..\icon.png" Pack="true" PackagePath="\" />
     </ItemGroup>
     <ItemGroup>
+        <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
         <PackageReference Include="Soenneker.Atomics.Longs" Version="11.0.42" />
         <PackageReference Include="Soenneker.Atomics.ValueBools" Version="11.0.60" />
         <PackageReference Include="Soenneker.Atomics.ValueInts" Version="11.0.46" />

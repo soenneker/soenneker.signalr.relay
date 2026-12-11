@@ -18,6 +18,8 @@ internal sealed class RelayUserGroups(RelayAudienceIndex users, RelayAudienceInd
             return result != 0 ? result : string.CompareOrdinal(x.Group, y.Group);
         }));
 
+    public bool HasGrants => _expires.Count != 0;
+
     /// <summary>Applies a group grant to the user's connections and retains it when the lifetime permits.</summary>
     /// <param name="user">User identifier.</param>
     /// <param name="group">Group name.</param>

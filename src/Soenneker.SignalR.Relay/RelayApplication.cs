@@ -111,8 +111,9 @@ public static class RelayApplication
                 ? Results.Json(target.GetStatistics(), RelayJsonContext.Default.RelayStatistics)
                 : Results.NotFound();
         });
-        foreach (string route in new[] { "/:send", "/connections/{id}/:send", "/connections/{id}/:invoke", "/groups/{group}/:send", "/users/{user}/:send" })
-            management.MapPost(route, ManagementSend.Handle).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(1024 * 1024));
+        foreach (string route in new[] { "/:send", "/connections/{id}/:send", "/groups/{group}/:send", "/users/{user}/:send" })
+            management.MapPost(route, ManagementSend.Send).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(1024 * 1024));
+        management.MapPost("/connections/{id}/:invoke", ManagementSend.Invoke).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(1024 * 1024));
         management.MapMethods("/groups/{group}", ["HEAD"], (HttpContext http, IRelayDirectory directory, string hub, string group) =>
             directory.Find(hub)?.ContainsGroup(group) == true ? Results.Ok() : Missing(http, "Warning.Group.NotExisted"));
         management.MapMethods("/users/{user}", ["HEAD"], (HttpContext http, IRelayDirectory directory, string hub, string user) =>
