@@ -8,7 +8,6 @@ namespace Soenneker.SignalR.Relay;
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
 [JsonSerializable(typeof(ManagementInvocation))]
 [JsonSerializable(typeof(ClientInvocationFrame))]
-[JsonSerializable(typeof(ReplayControlFrame))]
 [JsonSerializable(typeof(ManagementAudience))]
 [JsonSerializable(typeof(JsonElement))]
 [JsonSerializable(typeof(RelayStatistics))]

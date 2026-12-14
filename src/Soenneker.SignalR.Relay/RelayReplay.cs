@@ -2,8 +2,7 @@ using Soenneker.Atomics.Longs;
 using System.Buffers;
 using System.Runtime.InteropServices;
 using System.Text.Json;
-using Soenneker.Utils.Json;
-using Soenneker.SignalR.Relay.Dtos;
+using System.Buffers.Text;
 using MessagePack;
 
 namespace Soenneker.SignalR.Relay;
@@ -179,8 +178,16 @@ internal sealed class RelayReplay(bool binary) : IDisposable
     {
         if (!binary)
         {
-            var json = JsonUtil.SerializeToUtf8Bytes(new ReplayControlFrame(type, sequence), RelayJsonContext.Default.ReplayControlFrame);
-            return [.. json, 0x1e];
+            // The two JSON control frames differ only in their one-digit message type.
+            ReadOnlySpan<byte> prefix = type == 8 ? "{\"type\":8,\"sequenceId\":"u8 : "{\"type\":9,\"sequenceId\":"u8;
+            Span<byte> digits = stackalloc byte[20];
+            Utf8Formatter.TryFormat(sequence, digits, out int count);
+            var json = new byte[prefix.Length + count + 2];
+            prefix.CopyTo(json);
+            digits[..count].CopyTo(json.AsSpan(prefix.Length));
+            json[^2] = (byte)'}';
+            json[^1] = 0x1e;
+            return json;
         }
         using var writer = new MessagePackWriter();
         writer.WriteArrayHeader(2);

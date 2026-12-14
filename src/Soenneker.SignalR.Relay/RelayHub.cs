@@ -202,17 +202,20 @@ internal sealed class RelayHub
                 _sentExpiry.Enqueue((key, DateTimeOffset.UtcNow.AddMinutes(5)));
             }
             if (id is not null) recipients = _clients.TryGetValue(id, out var client) && !excluded.Contains(id) ? [client] : [];
-            else if (group is null && user is null && excluded.Count == 0) recipients = BroadcastClients();
             else
             {
-                var clients = group is not null ? _groups.Members(group) : user is not null ? _users.Members(user) : BroadcastClients();
-                recipients = excluded.Count == 0 ? clients.ToArray() : clients.Where(c => !excluded.Contains(c.Peer.Id)).ToArray();
+                recipients = group is not null ? _groups.Snapshot(group) : user is not null ? _users.Snapshot(user) : BroadcastClients();
+                if (excluded.Count != 0)
+                    recipients = Exclude(recipients, excluded);
             }
         }
         foreach (var client in recipients)
             client.Peer.Send(client.Protocol == "json" ? json : binary);
         return 202;
     }
+
+    private static RelayClient[] Exclude(RelayClient[] recipients, HashSet<string> excluded) =>
+        Array.FindAll(recipients, client => !excluded.Contains(client.Peer.Id));
 
     /// <summary>Checks whether any connections belong to the group.</summary>
     /// <param name="name">Audience name.</param>
@@ -315,10 +318,25 @@ internal sealed class RelayHub
                 }
                 var recipients = Recipients(multicast);
                 if (recipients.Length == 0) break;
-                var encoded = multicast.Payloads.ToDictionary(p => p.Key, p => p.Value.ToArray());
+                // Copy transport-owned bytes once per protocol that actually has a recipient.
+                byte[]? jsonPayload = null;
+                byte[]? binaryPayload = null;
                 foreach (var client in recipients)
-                    if ((filter is null || filter(client)) && encoded.TryGetValue(client.Protocol, out var payload))
-                        client.Peer.Send(payload);
+                {
+                    if (filter is not null && !filter(client)) continue;
+                    if (client.Protocol == "json")
+                    {
+                        if (jsonPayload is null && multicast.Payloads.TryGetValue("json", out var jsonBytes))
+                            jsonPayload = jsonBytes.ToArray();
+                        if (jsonPayload is not null) client.Peer.Send(jsonPayload);
+                    }
+                    else if (client.Protocol == "messagepack")
+                    {
+                        if (binaryPayload is null && multicast.Payloads.TryGetValue("messagepack", out var binaryBytes))
+                            binaryPayload = binaryBytes.ToArray();
+                        if (binaryPayload is not null) client.Peer.Send(binaryPayload);
+                    }
+                }
                 break;
             case UserJoinGroupWithAckMessage join:
                 lock (_gate) server.Send(new AckMessage(join.AckId, _userGroups.Join(join.UserId, join.GroupName, join.Ttl) ? 1 : 4));
@@ -680,13 +698,15 @@ internal sealed class RelayHub
         {
             _userGroups.Expire(DateTimeOffset.UtcNow);
             if (message is BroadcastDataMessage broadcast && broadcast.ExcludedList.Count == 0) return BroadcastClients();
+            if (message is GroupBroadcastDataMessage group && group.ExcludedList.Count == 0 && group.ExcludedUserList.Count == 0)
+                return _groups.Snapshot(group.GroupName);
+            if (message is UserDataMessage user) return _users.Snapshot(user.UserId);
             IEnumerable<RelayClient> clients = message switch
             {
                 BroadcastDataMessage b => BroadcastClients().Where(c => !b.ExcludedList.Contains(c.Peer.Id)),
                 GroupBroadcastDataMessage g => _groups.Members(g.GroupName).Where(c =>
                     !g.ExcludedList.Contains(c.Peer.Id) && (c.UserId is null || !g.ExcludedUserList.Contains(c.UserId))),
                 MultiGroupBroadcastDataMessage g => g.GroupList.SelectMany(_groups.Members).Distinct(),
-                UserDataMessage u => _users.Members(u.UserId),
                 MultiUserDataMessage u => u.UserList.Distinct().SelectMany(_users.Members),
                 MultiConnectionDataMessage m => m.ConnectionList.Distinct().Select(id => _clients.GetValueOrDefault(id)).OfType<RelayClient>(),
                 _ => []
