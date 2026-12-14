@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
+using Microsoft.Azure.SignalR.Common;
 using Microsoft.Extensions.DependencyInjection;
 
 using Soenneker.SignalR.Relay.Abstract;
@@ -53,7 +54,9 @@ public sealed class SignalRRelayTests
             await client.InvokeAsync("Subscribe", token);
             await using var second = await StartApi(connectionString, token);
             while ((relay.Services.GetRequiredService<IRelayDirectory>().Find("routinghub")?.ServerCount ?? 0) < 2) await Task.Delay(20, token);
-            await second.Services.GetRequiredService<IHubContext<RoutingHub>>().Clients.Group("subscribers").SendAsync("Changed", "updated", token);
+            var hub = second.Services.GetRequiredService<IHubContext<RoutingHub>>();
+            await WaitForSenderAsync(hub, token);
+            await hub.Clients.Group("subscribers").SendAsync("Changed", "updated", token);
             await Assert.That(await received.Task.WaitAsync(token)).IsEqualTo("updated");
 
             var manager = new Microsoft.Azure.SignalR.Management.ServiceManagerBuilder()
@@ -257,6 +260,25 @@ public sealed class SignalRRelayTests
             await client.StopAsync();
             await api.StopAsync();
             await relay.StopAsync();
+        }
+    }
+
+    private static async Task WaitForSenderAsync(IHubContext<RoutingHub> hub, CancellationToken token)
+    {
+        // The relay registers the tunnel before the SDK processes the handshake response.
+        // Probe an empty group so the actual broadcast is sent exactly once.
+        var probe = hub.Clients.Group("readiness");
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                await probe.SendAsync("Ready", token);
+                return;
+            }
+            catch (FailedWritingMessageToServiceException) when (attempt < 50)
+            {
+                await Task.Delay(20, token);
+            }
         }
     }
 
