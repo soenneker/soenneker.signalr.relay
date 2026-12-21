@@ -187,9 +187,10 @@ internal sealed class RelayHub
     /// <param name="operation">Optional management idempotency key.</param>
     /// <param name="fingerprint">Request hash associated with the operation key.</param>
     /// <returns>The HTTP status code for the send.</returns>
-    public int SendManaged(string? id, string? group, string? user, HashSet<string> excluded, byte[] json, ReadOnlyMemory<byte> binary, Guid? operation, string? fingerprint)
+    public int SendManaged(string? id, string? group, string? user, HashSet<string>? excluded, byte[] json, ReadOnlyMemory<byte> binary, Guid? operation, string? fingerprint)
     {
-        RelayClient[] recipients;
+        RelayClient[] recipients = [];
+        RelayClient? single = null;
         lock (_gate)
         {
             _userGroups.Expire(DateTimeOffset.UtcNow);
@@ -201,21 +202,27 @@ internal sealed class RelayHub
                 _sentOperations.Add(key, fingerprint!);
                 _sentExpiry.Enqueue((key, DateTimeOffset.UtcNow.AddMinutes(5)));
             }
-            if (id is not null) recipients = _clients.TryGetValue(id, out var client) && !excluded.Contains(id) ? [client] : [];
+            if (id is not null)
+            {
+                if (excluded?.Contains(id) != true)
+                    _clients.TryGetValue(id, out single);
+            }
             else
             {
                 recipients = group is not null ? _groups.Snapshot(group) : user is not null ? _users.Snapshot(user) : BroadcastClients();
-                if (excluded.Count != 0)
-                    recipients = Exclude(recipients, excluded);
             }
         }
+
+        if (single is not null)
+            single.Peer.Send(single.Protocol == "json" ? json : binary);
+
         foreach (var client in recipients)
+        {
+            if (excluded is { Count: > 0 } && excluded.Contains(client.Peer.Id)) continue;
             client.Peer.Send(client.Protocol == "json" ? json : binary);
+        }
         return 202;
     }
-
-    private static RelayClient[] Exclude(RelayClient[] recipients, HashSet<string> excluded) =>
-        Array.FindAll(recipients, client => !excluded.Contains(client.Peer.Id));
 
     /// <summary>Checks whether any connections belong to the group.</summary>
     /// <param name="name">Audience name.</param>
@@ -316,6 +323,9 @@ internal sealed class RelayHub
                     RelayMetrics.UnsupportedMessages.Add(1);
                     break;
                 }
+                var excludedIds = multicast is BroadcastDataMessage broadcast ? broadcast.ExcludedList :
+                    (multicast as GroupBroadcastDataMessage)?.ExcludedList;
+                var excludedUsers = (multicast as GroupBroadcastDataMessage)?.ExcludedUserList;
                 var recipients = Recipients(multicast);
                 if (recipients.Length == 0) break;
                 // Copy transport-owned bytes once per protocol that actually has a recipient.
@@ -323,6 +333,8 @@ internal sealed class RelayHub
                 byte[]? binaryPayload = null;
                 foreach (var client in recipients)
                 {
+                    if (excludedIds is { Count: > 0 } && excludedIds.Contains(client.Peer.Id)) continue;
+                    if (excludedUsers is { Count: > 0 } && client.UserId is not null && excludedUsers.Contains(client.UserId)) continue;
                     if (filter is not null && !filter(client)) continue;
                     if (client.Protocol == "json")
                     {
@@ -387,16 +399,19 @@ internal sealed class RelayHub
                 lock (_gate)
                 {
                     _userGroups.Expire(DateTimeOffset.UtcNow);
-                    IEnumerable<RelayClient> targets = close switch
+                    RelayClient[] targets = close switch
                     {
-                        CloseUserConnectionsWithAckMessage u => _users.Members(u.UserId),
-                        CloseGroupConnectionsWithAckMessage g => _groups.Members(g.GroupName),
-                        CloseConnectionsWithAckMessage => _clients.Values,
+                        CloseUserConnectionsWithAckMessage u => _users.Snapshot(u.UserId),
+                        CloseGroupConnectionsWithAckMessage g => _groups.Snapshot(g.GroupName),
+                        CloseConnectionsWithAckMessage => BroadcastClients(),
                         _ => []
                     };
-                    var exclusions = close.ExcludedList.ToHashSet(StringComparer.Ordinal);
-                    foreach (var target in targets.Where(c => !exclusions.Contains(c.Peer.Id)).ToArray())
-                        RemoveClient(target.Peer.Id, abort: true);
+                    var exclusions = close.ExcludedList.Count == 0 ? null : close.ExcludedList.ToHashSet(StringComparer.Ordinal);
+                    foreach (var target in targets)
+                    {
+                        if (exclusions?.Contains(target.Peer.Id) != true)
+                            RemoveClient(target.Peer.Id, abort: true);
+                    }
                 }
                 server.Send(new AckMessage(close.AckId, 1));
                 break;
@@ -673,8 +688,9 @@ internal sealed class RelayHub
             using var writer = new MessagePack.MessagePackWriter();
             writer.WriteArrayHeader(2);
             writer.WriteArrayHeader(Math.Min(page.Length, limit));
-            foreach (var member in page.Take(limit))
+            for (int i = 0; i < Math.Min(page.Length, limit); i++)
             {
+                var member = page[i];
                 writer.WriteArrayHeader(2);
                 writer.WriteString(member.Peer.Id);
                 writer.WriteString(member.UserId);
@@ -689,7 +705,7 @@ internal sealed class RelayHub
     /// <returns>The attached client, or null if the token is unknown.</returns>
     private RelayClient? ByToken(string token) => _tokens.GetValueOrDefault(token);
 
-    /// <summary>Takes a snapshot of the connections selected by a multicast message and its exclusions.</summary>
+    /// <summary>Takes a snapshot of the connections selected by a multicast message before applying exclusions.</summary>
     /// <param name="message">Incoming service protocol message.</param>
     /// <returns>Matching clients at the time of the lookup.</returns>
     private RelayClient[] Recipients(MulticastDataMessage message)
@@ -697,15 +713,11 @@ internal sealed class RelayHub
         lock (_gate)
         {
             _userGroups.Expire(DateTimeOffset.UtcNow);
-            if (message is BroadcastDataMessage broadcast && broadcast.ExcludedList.Count == 0) return BroadcastClients();
-            if (message is GroupBroadcastDataMessage group && group.ExcludedList.Count == 0 && group.ExcludedUserList.Count == 0)
-                return _groups.Snapshot(group.GroupName);
+            if (message is BroadcastDataMessage) return BroadcastClients();
+            if (message is GroupBroadcastDataMessage group) return _groups.Snapshot(group.GroupName);
             if (message is UserDataMessage user) return _users.Snapshot(user.UserId);
             IEnumerable<RelayClient> clients = message switch
             {
-                BroadcastDataMessage b => BroadcastClients().Where(c => !b.ExcludedList.Contains(c.Peer.Id)),
-                GroupBroadcastDataMessage g => _groups.Members(g.GroupName).Where(c =>
-                    !g.ExcludedList.Contains(c.Peer.Id) && (c.UserId is null || !g.ExcludedUserList.Contains(c.UserId))),
                 MultiGroupBroadcastDataMessage g => g.GroupList.SelectMany(_groups.Members).Distinct(),
                 MultiUserDataMessage u => u.UserList.Distinct().SelectMany(_users.Members),
                 MultiConnectionDataMessage m => m.ConnectionList.Distinct().Select(id => _clients.GetValueOrDefault(id)).OfType<RelayClient>(),

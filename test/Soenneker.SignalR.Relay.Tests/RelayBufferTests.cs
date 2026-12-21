@@ -9,6 +9,34 @@ namespace Soenneker.SignalR.Relay.Tests;
 public sealed class RelayBufferTests
 {
     [Test]
+    public async Task CachedAudienceHonorsPerMessageExclusions()
+    {
+        var hub = new RelayHub();
+        var budget = new RelayOutputBudget(1 << 20);
+        await using var server = new DefaultConnectionContext("server");
+        await using var transport = new DefaultConnectionContext("client");
+        using var lifetime = new System.Threading.CancellationTokenSource();
+        var tunnel = new RelayPeer(server, budget, "api");
+        var peer = new RelayPeer(transport, budget);
+        hub.Register(tunnel);
+        var client = hub.Attach(peer, "json", "user", new OpenConnectionMessage(peer.Id, []), new RelayIdentity("", [], lifetime))!;
+        hub.JoinGroup(peer.Id, "group");
+        var payloads = new System.Collections.Generic.Dictionary<string, ReadOnlyMemory<byte>> { ["json"] = new byte[5] };
+
+        hub.Dispatch(tunnel, new GroupBroadcastDataMessage("group", [peer.Id], payloads));
+        hub.Dispatch(tunnel, new GroupBroadcastDataMessage("group", payloads) { ExcludedUserList = ["user"] });
+        hub.SendManaged(null, "group", null, [peer.Id], new byte[5], default, null, null);
+        hub.SendManaged(peer.Id, null, null, [peer.Id], new byte[5], default, null, null);
+        await Assert.That(peer.PendingBytes).IsEqualTo(0L);
+
+        hub.Dispatch(tunnel, new GroupBroadcastDataMessage("group", payloads));
+        hub.SendManaged(peer.Id, null, null, [], new byte[5], default, null, null);
+        await Assert.That(peer.PendingBytes).IsEqualTo(10L);
+        hub.Detach(client);
+        hub.Remove(tunnel);
+    }
+
+    [Test]
     public async Task BlockedTransportRemainsChargedUntilWriteIsCanceled()
     {
         var budget = new RelayOutputBudget(1024);
@@ -104,6 +132,8 @@ public sealed class RelayBufferTests
         var filter = SubscriberFilter.Parse("startswith(userId, 'listener-') and (connectionId eq 'c1' or endswith(userId, 'other'))");
         await Assert.That(filter!(client)).IsTrue();
         await Assert.That(SubscriberFilter.Parse("not (userId eq 'listener-O''Brien')")!(client)).IsFalse();
+        await Assert.That(SubscriberFilter.Parse("  connectionId\t eq  'c1'  ")!(client)).IsTrue();
+        await Assert.That(SubscriberFilter.Parse("connectionId eq 'c1' # or userId ne null")).IsNull();
         await Assert.That(SubscriberFilter.Parse("unknown eq 'v'")).IsNull();
         await Assert.That(SubscriberFilter.Parse("userId ne 'x' trailing")).IsNull();
     }

@@ -6,14 +6,14 @@ namespace Soenneker.SignalR.Relay;
 internal sealed partial class SubscriberFilter
 {
     /// <summary>Tokens from the validated expression.</summary>
-    private readonly string[] _tokens;
+    private readonly List<string> _tokens;
 
     /// <summary>Index of the next unconsumed token.</summary>
     private int _at;
 
     /// <summary>Starts parsing at the first token.</summary>
     /// <param name="tokens">Tokens in expression order.</param>
-    private SubscriberFilter(string[] tokens) => _tokens = tokens;
+    private SubscriberFilter(List<string> tokens) => _tokens = tokens;
 
     /// <summary>Matches one contiguous filter token and its leading whitespace.</summary>
     /// <returns>The regular expression used to tokenize filter expressions.</returns>
@@ -29,16 +29,16 @@ internal sealed partial class SubscriberFilter
         try
         {
             var tokens = new List<string>();
-            var text = expression.Trim();
+            var text = expression.AsSpan().Trim();
             int consumed = 0;
-            foreach (Match match in Lexer().Matches(text))
+            foreach (var match in Lexer().EnumerateMatches(text))
             {
-                if (tokens.Count >= 96) return null;
-                tokens.Add(match.Groups[1].Value);
+                if (match.Index != consumed || tokens.Count >= 96) return null;
+                tokens.Add(text.Slice(match.Index, match.Length).TrimStart().ToString());
                 consumed += match.Length;
             }
             if (consumed != text.Length) return null;
-            var parser = new SubscriberFilter(tokens.ToArray());
+            var parser = new SubscriberFilter(tokens);
             var predicate = parser.Or();
             return parser._at == tokens.Count ? predicate : null;
         }
@@ -148,14 +148,14 @@ internal sealed partial class SubscriberFilter
 
     /// <summary>Consumes the next token or reports an incomplete expression.</summary>
     /// <returns>The token at the previous cursor position.</returns>
-    private string Next() => _at < _tokens.Length ? _tokens[_at++] : throw new FormatException();
+    private string Next() => _at < _tokens.Count ? _tokens[_at++] : throw new FormatException();
 
     /// <summary>Consumes the next token only if it matches the expected value.</summary>
     /// <param name="value">Expected filter token.</param>
     /// <returns>True if the expected token was consumed.</returns>
     private bool Take(string value)
     {
-        if (_at == _tokens.Length || _tokens[_at] != value) return false;
+        if (_at == _tokens.Count || _tokens[_at] != value) return false;
         _at++;
         return true;
     }

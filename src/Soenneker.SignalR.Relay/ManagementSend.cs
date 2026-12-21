@@ -47,7 +47,7 @@ internal static class ManagementSend
         var json = JsonUtil.SerializeToUtf8Bytes(new ClientInvocationFrame(1, invocationId, message.Target, args), RelayJsonContext.Default.ClientInvocationFrame);
         Array.Resize(ref json, json.Length + 1);
         json[^1] = 0x1e;
-        var binary = new ArrayBufferWriter<byte>();
+        ArrayBufferWriter<byte> binary;
         var writer = new MessagePackWriter();
         try
         {
@@ -61,6 +61,8 @@ internal static class ManagementSend
             writer.WriteArrayHeader(0);
 
             int length = checked((int)writer.BytesWritten);
+            // The length prefix occupies at most five bytes.
+            binary = new ArrayBufferWriter<byte>(checked(length + 5));
             do
             {
                 int next = length >> 7;
@@ -75,12 +77,17 @@ internal static class ManagementSend
             writer.Dispose();
         }
         var routes = http.Request.RouteValues;
-        var exclusions = http.Request.Query["excluded"].OfType<string>().ToHashSet(StringComparer.Ordinal);
+        HashSet<string>? exclusions = null;
+        foreach (string? excluded in http.Request.Query["excluded"])
+        {
+            if (excluded is not null)
+                (exclusions ??= new HashSet<string>(StringComparer.Ordinal)).Add(excluded);
+        }
         string? fingerprint = null;
         if (operation.HasValue)
         {
             using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
-            hash.AppendData(JsonUtil.SerializeToUtf8Bytes(new ManagementAudience(http.Request.Path.Value!.TrimEnd('/'), exclusions.Order(StringComparer.Ordinal).ToArray()), RelayJsonContext.Default.ManagementAudience));
+            hash.AppendData(JsonUtil.SerializeToUtf8Bytes(new ManagementAudience(http.Request.Path.Value!.TrimEnd('/'), exclusions?.Order(StringComparer.Ordinal).ToArray() ?? []), RelayJsonContext.Default.ManagementAudience));
             hash.AppendData(invoke ? JsonUtil.SerializeToUtf8Bytes(message, RelayJsonContext.Fingerprint.ManagementInvocation) : json);
             fingerprint = Convert.ToHexString(hash.GetHashAndReset());
         }
