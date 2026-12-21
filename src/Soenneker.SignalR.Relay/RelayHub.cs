@@ -716,6 +716,12 @@ internal sealed class RelayHub
             if (message is BroadcastDataMessage) return BroadcastClients();
             if (message is GroupBroadcastDataMessage group) return _groups.Snapshot(group.GroupName);
             if (message is UserDataMessage user) return _users.Snapshot(user.UserId);
+            if (message is MultiGroupBroadcastDataMessage { GroupList.Count: 1 } groups)
+                return _groups.Snapshot(groups.GroupList[0]);
+            if (message is MultiUserDataMessage { UserList.Count: 1 } users)
+                return _users.Snapshot(users.UserList[0]);
+            if (message is MultiConnectionDataMessage { ConnectionList.Count: 1 } connections)
+                return _clients.TryGetValue(connections.ConnectionList[0], out var client) ? [client] : [];
             IEnumerable<RelayClient> clients = message switch
             {
                 MultiGroupBroadcastDataMessage g => g.GroupList.SelectMany(_groups.Members).Distinct(),

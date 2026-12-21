@@ -32,6 +32,16 @@ public sealed class RelayBufferTests
         hub.Dispatch(tunnel, new GroupBroadcastDataMessage("group", payloads));
         hub.SendManaged(peer.Id, null, null, [], new byte[5], default, null, null);
         await Assert.That(peer.PendingBytes).IsEqualTo(10L);
+
+        hub.Dispatch(tunnel, new MultiGroupBroadcastDataMessage(["group"], payloads));
+        hub.Dispatch(tunnel, new MultiUserDataMessage(["user"], payloads));
+        hub.Dispatch(tunnel, new MultiConnectionDataMessage([peer.Id], payloads));
+        hub.Dispatch(tunnel, new MultiConnectionDataMessage(["missing"], payloads));
+        await Assert.That(peer.PendingBytes).IsEqualTo(25L);
+
+        hub.LeaveGroup(peer.Id, "group");
+        hub.Dispatch(tunnel, new MultiGroupBroadcastDataMessage(["group"], payloads));
+        await Assert.That(peer.PendingBytes).IsEqualTo(25L);
         hub.Detach(client);
         hub.Remove(tunnel);
     }
