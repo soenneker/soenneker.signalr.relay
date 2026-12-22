@@ -95,7 +95,7 @@ internal sealed partial class SubscriberFilter
             Require("in");
             Require("groups");
             string group = Unquote(operation);
-            return client => client.Groups.ContainsKey(group);
+            return client => client.ExistingGroups?.ContainsKey(group) == true;
         }
         if (operation is "startswith" or "endswith" or "contains")
         {

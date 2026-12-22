@@ -35,16 +35,29 @@ internal sealed class RelayUserGroups(RelayAudienceIndex users, RelayAudienceInd
             if (_expires.Count >= 65536 && !Contains(user, group)) return false;
             if (!_grants.TryGetValue(user, out var grants)) _grants[user] = grants = new(StringComparer.Ordinal);
             if (grants.TryGetValue(group, out var old)) _expires.Remove((old.End, user, group));
-            else if (ttl is null && grants.Count(p => p.Value.DefaultTtl) >= 100)
+            else if (ttl is null && grants.Count >= 100)
             {
-                var oldest = grants.Where(p => p.Value.DefaultTtl).MinBy(p => p.Value.End);
-                Remove(user, oldest.Key, inheritedOnly: true);
+                int defaults = 0;
+                string? oldest = null;
+                DateTimeOffset earliest = default;
+                foreach (var grant in grants)
+                {
+                    if (!grant.Value.DefaultTtl) continue;
+                    defaults++;
+                    if (oldest is null || grant.Value.End < earliest)
+                    {
+                        oldest = grant.Key;
+                        earliest = grant.Value.End;
+                    }
+                }
+
+                if (defaults >= 100) Remove(user, oldest!, inheritedOnly: true);
             }
             var end = ttl.HasValue ? now.AddSeconds(ttl.Value) : now.AddYears(1);
             grants[group] = (end, ttl is null);
             _expires.Add((end, user, group));
         }
-        foreach (var client in users.Members(user))
+        foreach (var client in users.Enumerate(user))
         {
             groups.Add(group, client);
             if (ttl == 0) client.Groups[group] = 0;
@@ -80,13 +93,16 @@ internal sealed class RelayUserGroups(RelayAudienceIndex users, RelayAudienceInd
     {
         if (group is not null) { Remove(user, group, false); return; }
         if (_grants.TryGetValue(user, out var grants))
-            foreach (var name in grants.Keys.ToArray()) Remove(user, name, false);
-        foreach (var client in users.Members(user))
-            foreach (var name in client.Groups.Keys)
+            foreach (var name in grants.Keys) Remove(user, name, false);
+        foreach (var client in users.Enumerate(user))
+        {
+            if (client.ExistingGroups is not { } memberships) continue;
+            foreach (var name in memberships.Keys)
             {
                 groups.Remove(name, client);
-                client.Groups.TryRemove(name, out _);
+                memberships.TryRemove(name, out _);
             }
+        }
     }
 
     /// <summary>Removes expired user grants while preserving independent connection memberships.</summary>
@@ -111,11 +127,12 @@ internal sealed class RelayUserGroups(RelayAudienceIndex users, RelayAudienceInd
             _expires.Remove((grant.End, user, group));
             if (grants.Count == 0) _grants.Remove(user);
         }
-        foreach (var client in users.Members(user))
+        foreach (var client in users.Enumerate(user))
         {
-            if (inheritedOnly && client.Groups.GetValueOrDefault(group) != 1) continue;
+            if (client.ExistingGroups is not { } memberships) continue;
+            if (inheritedOnly && memberships.GetValueOrDefault(group) != 1) continue;
             groups.Remove(group, client);
-            client.Groups.TryRemove(group, out _);
+            memberships.TryRemove(group, out _);
         }
     }
 }

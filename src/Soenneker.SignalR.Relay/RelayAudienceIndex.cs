@@ -1,3 +1,6 @@
+using System.Runtime.InteropServices;
+using System.Runtime.CompilerServices;
+
 namespace Soenneker.SignalR.Relay;
 
 // The owning hub serializes membership changes and recipient snapshots under its routing lock.
@@ -5,7 +8,8 @@ namespace Soenneker.SignalR.Relay;
 internal sealed class RelayAudienceIndex
 {
     /// <summary>Connections indexed by group name or user identifier.</summary>
-    private readonly Dictionary<string, (HashSet<RelayClient> Clients, RelayClient[]? Snapshot)> _members = new(StringComparer.Ordinal);
+    // Store a single connection directly until a second connection joins.
+    private readonly Dictionary<string, (object Clients, RelayClient[]? Snapshot)> _members = new(StringComparer.Ordinal);
 
     public int Count => _members.Count;
 
@@ -16,11 +20,18 @@ internal sealed class RelayAudienceIndex
     {
         if (!_members.TryGetValue(name, out var audience))
         {
-            _members[name] = ([client], null);
+            _members[name] = (client, null);
             return;
         }
 
-        if (audience.Clients.Add(client) && audience.Snapshot is not null)
+        if (audience.Clients is RelayClient single)
+        {
+            if (!ReferenceEquals(single, client))
+                _members[name] = (new HashSet<RelayClient> { single, client }, null);
+            return;
+        }
+
+        if (((HashSet<RelayClient>)audience.Clients).Add(client) && audience.Snapshot is not null)
             _members[name] = (audience.Clients, null);
     }
 
@@ -29,8 +40,16 @@ internal sealed class RelayAudienceIndex
     /// <param name="client">Attached client whose state is being updated.</param>
     public void Remove(string name, RelayClient client)
     {
-        if (!_members.TryGetValue(name, out var audience) || !audience.Clients.Remove(client)) return;
-        if (audience.Clients.Count == 0)
+        if (!_members.TryGetValue(name, out var audience)) return;
+        if (audience.Clients is RelayClient single)
+        {
+            if (ReferenceEquals(single, client)) _members.Remove(name);
+            return;
+        }
+
+        var clients = (HashSet<RelayClient>)audience.Clients;
+        if (!clients.Remove(client)) return;
+        if (clients.Count == 0)
             _members.Remove(name);
         else if (audience.Snapshot is not null)
             _members[name] = (audience.Clients, null);
@@ -44,17 +63,37 @@ internal sealed class RelayAudienceIndex
     /// <summary>Enumerates the audience's connections under the owning hub's routing lock.</summary>
     /// <param name="name">Audience name.</param>
     /// <returns>The indexed connections, or an empty sequence for an unknown audience.</returns>
-    public IEnumerable<RelayClient> Members(string name) =>
-        _members.TryGetValue(name, out var audience) ? audience.Clients : [];
+    public IEnumerable<RelayClient> Members(string name)
+    {
+        if (!_members.TryGetValue(name, out var audience)) return [];
+        if (audience.Clients is HashSet<RelayClient> clients) return clients;
+        return audience.Snapshot ?? Snapshot(name);
+    }
+
+    internal RelayAudienceEnumerator Enumerate(string name)
+    {
+        if (!_members.TryGetValue(name, out var audience)) return default;
+        return audience.Clients is RelayClient single
+            ? new RelayAudienceEnumerator(single)
+            : new RelayAudienceEnumerator((HashSet<RelayClient>)audience.Clients);
+    }
+
+    internal bool HasGroupMember(string name, string group)
+    {
+        if (!_members.TryGetValue(name, out var audience)) return false;
+        if (audience.Clients is RelayClient single)
+            return single.ExistingGroups?.ContainsKey(group) == true;
+
+        foreach (var client in (HashSet<RelayClient>)audience.Clients)
+            if (client.ExistingGroups?.ContainsKey(group) == true) return true;
+        return false;
+    }
 
     // Only immutable snapshots can be read after the routing lock is released.
     internal RelayClient[] Snapshot(string name)
     {
-        if (!_members.TryGetValue(name, out var audience)) return [];
-        if (audience.Snapshot is not null) return audience.Snapshot;
-
-        var snapshot = audience.Clients.ToArray();
-        _members[name] = (audience.Clients, snapshot);
-        return snapshot;
+        ref var audience = ref CollectionsMarshal.GetValueRefOrNullRef(_members, name);
+        if (Unsafe.IsNullRef(ref audience)) return [];
+        return audience.Snapshot ??= audience.Clients is RelayClient single ? [single] : ((HashSet<RelayClient>)audience.Clients).ToArray();
     }
 }

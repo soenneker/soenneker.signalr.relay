@@ -9,6 +9,46 @@ namespace Soenneker.SignalR.Relay.Tests;
 public sealed class RelayBufferTests
 {
     [Test]
+    public async Task SingleAudiencePromotionKeepsOldSnapshotsStable()
+    {
+        var index = new RelayAudienceIndex();
+        var first = new RelayClient(null!, null!, "json", "user", null!);
+        var second = new RelayClient(null!, null!, "json", "user", null!);
+        index.Add("user", first);
+        var snapshot = index.Snapshot("user");
+        index.Add("user", first);
+        index.Remove("user", second);
+        await Assert.That(ReferenceEquals(index.Snapshot("user"), snapshot)).IsTrue();
+        index.Add("user", second);
+        var both = index.Snapshot("user");
+        index.Remove("user", first);
+        await Assert.That(index.Snapshot("user")[0]).IsSameReferenceAs(second);
+        index.Remove("user", second);
+        await Assert.That(index.Count).IsEqualTo(0);
+        await Assert.That(snapshot.Length).IsEqualTo(1);
+        await Assert.That(both.Length).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task DefaultGrantLimitExcludesExplicitLifetimesAndLeaveClearsAll()
+    {
+        var users = new RelayAudienceIndex();
+        var groups = new RelayAudienceIndex();
+        var grants = new RelayUserGroups(users, groups);
+        var client = new RelayClient(null!, null!, "json", "user", null!);
+        users.Add("user", client);
+        grants.Join("user", "explicit", 600);
+        for (int i = 0; i <= 100; i++) grants.Join("user", i.ToString(), null);
+        await Assert.That(grants.Contains("user", "explicit")).IsTrue();
+        await Assert.That(grants.Contains("user", "0")).IsFalse();
+        await Assert.That(groups.Count).IsEqualTo(101);
+        grants.Leave("user", null);
+        await Assert.That(grants.HasGrants).IsFalse();
+        await Assert.That(groups.Count).IsEqualTo(0);
+        await Assert.That(client.Groups.IsEmpty).IsTrue();
+    }
+
+    [Test]
     public async Task CachedAudienceHonorsPerMessageExclusions()
     {
         var hub = new RelayHub();

@@ -13,11 +13,18 @@ internal sealed class RelayClient(RelayPeer peer, RelayPeer server, string proto
     public string? UserId { get; } = userId;
     public RelayIdentity Identity { get; } = identity;
 
+    // Only hub writers initialize these collections under the routing lock.
+    // Subscriber filters can also read group membership outside that lock.
+    private volatile ConcurrentDictionary<string, byte>? _groups;
+    public ConcurrentDictionary<string, byte>? ExistingGroups => _groups;
+    public Dictionary<string, TaskCompletionSource<byte[]>>? PendingManagement { get; private set; }
+    public Dictionary<Guid, CachedClientResult>? CachedResults { get; private set; }
+
     /// <summary>Pending management completions keyed by invocation identifier.</summary>
-    public Dictionary<string, TaskCompletionSource<byte[]>> ManagementResults { get; } = new(StringComparer.Ordinal);
+    public Dictionary<string, TaskCompletionSource<byte[]>> ManagementResults => PendingManagement ??= new(StringComparer.Ordinal);
 
     /// <summary>Management results retained by idempotency key for repeated requests.</summary>
-    public Dictionary<Guid, CachedClientResult> RetryableResults { get; } = [];
+    public Dictionary<Guid, CachedClientResult> RetryableResults => CachedResults ??= [];
 
     /// <summary>Number of server and management invocations awaiting completion or cleanup.</summary>
     private ValueAtomicInt _outstandingInvocations;
@@ -32,5 +39,5 @@ internal sealed class RelayClient(RelayPeer peer, RelayPeer server, string proto
     public void ReleaseInvocation() => _outstandingInvocations.Decrement();
 
     /// <summary>Membership by group name. Zero denotes a connection grant and one denotes an inherited user grant.</summary>
-    public ConcurrentDictionary<string, byte> Groups { get; } = new(concurrencyLevel: 1, capacity: 1, StringComparer.Ordinal);
+    public ConcurrentDictionary<string, byte> Groups => _groups ??= new(concurrencyLevel: 1, capacity: 1, StringComparer.Ordinal);
 }

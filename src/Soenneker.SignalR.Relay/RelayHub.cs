@@ -260,17 +260,23 @@ internal sealed class RelayHub
     {
         if (!_clients.TryRemove(id, out var client)) return false;
         _broadcastClients = null;
-        foreach (var waiter in client.ManagementResults.Values) waiter.TrySetException(new IOException("Client disconnected."));
-        foreach (var cached in client.RetryableResults.Values)
+        if (client.PendingManagement is { Count: > 0 } pending)
+            foreach (var pair in pending) pair.Value.TrySetException(new IOException("Client disconnected."));
+
+        if (client.CachedResults is { Count: > 0 } results)
         {
-            _resultExpiry.Remove(cached.Node);
-            _results.Release();
+            foreach (var pair in results)
+            {
+                _resultExpiry.Remove(pair.Value.Node);
+                _results.Release();
+            }
+            results.Clear();
         }
-        client.RetryableResults.Clear();
         if (abort) client.Peer.Abort();
         if (client.Identity.Token.Length != 0) _tokens.Remove(client.Identity.Token);
         if (client.UserId is not null) _users.Remove(client.UserId, client);
-        foreach (var group in client.Groups.Keys) _groups.Remove(group, client);
+        if (client.ExistingGroups is { } memberships)
+            foreach (var group in memberships.Keys) _groups.Remove(group, client);
         RelayMetrics.Clients.Add(-1);
         client.Server.Send(new CloseConnectionMessage(id));
         return true;
@@ -367,7 +373,7 @@ internal sealed class RelayHub
                 lock (_gate)
                 {
                     _userGroups.Expire(DateTimeOffset.UtcNow);
-                    bool member = _userGroups.Contains(check.UserId, check.GroupName) || _users.Members(check.UserId).Any(c => c.Groups.ContainsKey(check.GroupName));
+                    bool member = _userGroups.Contains(check.UserId, check.GroupName) || _users.HasGroupMember(check.UserId, check.GroupName);
                     server.Send(new AckMessage(check.AckId, member ? 1 : 2));
                 }
                 break;
@@ -554,7 +560,7 @@ internal sealed class RelayHub
         if (!id.StartsWith("cf:", StringComparison.Ordinal)) return false;
         lock (_gate)
         {
-            if (client.ManagementResults.TryGetValue(id, out var waiter))
+            if (client.PendingManagement?.TryGetValue(id, out var waiter) == true)
                 waiter.TrySetResult(client.Protocol == "json" ? frame.ToArray() : ClientFrame.JsonCompletion(body, id));
         }
         return true;
@@ -660,15 +666,16 @@ internal sealed class RelayHub
         lock (_gate)
         {
             if (!_clients.TryGetValue(connectionId, out var client)) return;
+            if (client.ExistingGroups is not { } memberships) return;
             if (group is null)
             {
-                foreach (var name in client.Groups.Keys) _groups.Remove(name, client);
-                client.Groups.Clear();
+                foreach (var name in memberships.Keys) _groups.Remove(name, client);
+                memberships.Clear();
             }
             else
             {
                 _groups.Remove(group, client);
-                client.Groups.TryRemove(group, out _);
+                memberships.TryRemove(group, out _);
             }
         }
     }
